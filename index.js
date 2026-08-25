@@ -60,27 +60,45 @@ async function fetchLeaderboardText() {
 let offset = 0;
 
 async function listenForTelegramCommands() {
-  console.log('🤖 Bot is online and listening for Telegram commands (/leaderboard or /alpha)...');
+  if (!token) {
+    console.error('❌ ERROR: TELEGRAM_BOT_TOKEN environment variable is missing!');
+    return;
+  }
+
+  // Clear any existing Webhooks that might block long-polling updates
+  try {
+    console.log('Clearing old Telegram webhooks...');
+    await fetch(`https://api.telegram.org/bot${token}/deleteWebhook`);
+  } catch (e) {
+    console.log('Webhook reset notice:', e);
+  }
+
+  console.log('🤖 Bot is active! Send /leaderboard or /alpha in Telegram.');
 
   while (true) {
     try {
       const response = await fetch(`https://api.telegram.org/bot${token}/getUpdates?offset=${offset}&timeout=30`);
       const data = await response.json();
 
-      if (data.ok && data.result.length > 0) {
+      if (!data.ok) {
+        console.error('Telegram API Error:', data.description);
+        await new Promise(res => setTimeout(res, 5000));
+        continue;
+      }
+
+      if (data.result && data.result.length > 0) {
         for (const update of data.result) {
           offset = update.update_id + 1;
 
           const text = update.message?.text || '';
           const targetChatId = update.message?.chat?.id;
 
-          // Trigger on /leaderboard, /alpha, or /top commands
           if (targetChatId && (text.startsWith('/leaderboard') || text.startsWith('/alpha') || text.startsWith('/top'))) {
-            console.log(`Received command from chat ${targetChatId}. Replying with leaderboard...`);
+            console.log(`Command detected from chat ${targetChatId}! Generating leaderboard...`);
             
             const leaderboardText = await fetchLeaderboardText();
 
-            await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            const sendRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -90,11 +108,14 @@ async function listenForTelegramCommands() {
                 disable_web_page_preview: true
               })
             });
+
+            const sendData = await sendRes.json();
+            console.log('Send status:', sendData);
           }
         }
       }
     } catch (err) {
-      console.error('Connection issue, retrying in 5s...', err);
+      console.error('Connection retrying in 5s...', err);
       await new Promise(res => setTimeout(res, 5000));
     }
   }
