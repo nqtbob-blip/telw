@@ -45,7 +45,7 @@ async function processAndSendLeaderboard() {
       return;
     }
 
-    // GitHub Calculation Engine: Calculate USD totals per collection
+    // Aggregate USD volume per collection
     const totals = {};
     sweeps.forEach(s => {
       const slug = String(s.collection_slug || s.collection_name || "").toLowerCase().trim();
@@ -57,6 +57,7 @@ async function processAndSendLeaderboard() {
 
       if (!totals[slug]) {
         totals[slug] = {
+          slug: slug,
           name: s.collection_name || slug,
           volumeUSD: 0,
           count: 0
@@ -80,17 +81,19 @@ async function processAndSendLeaderboard() {
         const safeName = String(item.name)
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
+          .replace(/ me/g, "&gt;");
         const formattedVol = item.volumeUSD.toLocaleString("en-US", {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2
         });
-        messageText += `${index + 1}. <b>${safeName}</b>\n`;
+        const collectionUrl = `https://opensea.io/collection/${item.slug}`;
+
+        messageText += `${index + 1}. <a href="${collectionUrl}"><b>${safeName}</b></a>\n`;
         messageText += `   💰 Volume: <b>$${formattedVol}</b> | Sweeps: ${item.count}\n\n`;
       });
     }
 
-    console.log("Posting calculated leaderboard to Telegram...");
+    console.log("Posting calculated leaderboard with links to Telegram...");
     const tgRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
