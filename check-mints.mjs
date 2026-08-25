@@ -14,7 +14,6 @@ const BLACKLISTED_SLUGS = new Set([
   "true-early-believers-137541057", "algebra-positions-nft-v2-722473358"
 ]);
 
-// Monitored chain configurations for OpenSea v2 API
 const TARGET_CHAINS = [
   { identifier: "ethereum", name: "Ethereum" },
   { identifier: "base", name: "Base" },
@@ -53,7 +52,10 @@ async function fetchOpenSeaMints(chain) {
     throw new Error("Missing OPENSEA_API_KEY in environment secrets.");
   }
 
-  const url = `https://api.opensea.io/api/v2/events/chain/${chain.identifier}?event_type=item_minted&limit=50`;
+  // Filter for events occurring in the last 24 hours
+  const twentyFourHoursAgo = Math.floor((Date.now() - 24 * 60 * 60 * 1000) / 1000);
+  const url = `https://api.opensea.io/api/v2/events/chain/${chain.identifier}?event_type=item_minted&after=${twentyFourHoursAgo}&limit=50`;
+
   const response = await fetch(url, {
     headers: {
       "accept": "application/json",
@@ -71,7 +73,7 @@ async function fetchOpenSeaMints(chain) {
 
 async function fetchAndPostFreeMints() {
   try {
-    console.log("Fetching live mint events via OpenSea API...");
+    console.log("Fetching 24-hour mint events via OpenSea API...");
 
     const results = await Promise.allSettled(TARGET_CHAINS.map(fetchOpenSeaMints));
     const mintCounts = {};
@@ -87,7 +89,6 @@ async function fetchAndPostFreeMints() {
       console.log(`[${chainName}] Retrieved ${events.length} raw mint events.`);
 
       for (const event of events) {
-        // Robust fallback to catch slug across OpenSea API variants
         const slug = typeof event.collection === "string" 
           ? event.collection 
           : (event.collection?.slug || event.nft?.collection || event.collection_slug);
@@ -107,19 +108,21 @@ async function fetchAndPostFreeMints() {
       .sort((a, b) => b.count - a.count)
       .slice(0, 10);
 
-    let message = "🔥 *3-HOUR MINT LEADERBOARD*\n\n";
+    // Skip sending Telegram message if no non-blacklisted mints exist
     if (topMints.length === 0) {
-      message += "No active non-blacklisted mints detected in recent activity.";
-    } else {
-      const medals = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
-      topMints.forEach((item, idx) => {
-        const medal = medals[idx] || `#${idx + 1}`;
-        message += `${medal} *${item.name}* (${item.chain})\n   └ Mints: *${item.count}* | [OpenSea](https://opensea.io/collection/${item.slug})\n\n`;
-      });
+      console.log("No non-blacklisted mints detected in the last 24 hours. Skipping Telegram post.");
+      process.exit(0);
     }
 
+    let message = "🔥 *24-HOUR MINT LEADERBOARD*\n\n";
+    const medals = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
+    topMints.forEach((item, idx) => {
+      const medal = medals[idx] || `#${idx + 1}`;
+      message += `${medal} *${item.name}* (${item.chain})\n   └ Mints: *${item.count}* | [OpenSea](https://opensea.io/collection/${item.slug})\n\n`;
+    });
+
     await sendTelegramMessage(message);
-    console.log("OpenSea mint leaderboard posted successfully!");
+    console.log("24-hour mint leaderboard posted successfully!");
     process.exit(0);
   } catch (err) {
     console.error("Execution failed:", err.message);
