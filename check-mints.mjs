@@ -19,9 +19,10 @@ async function sendTelegramMessage(text) {
   const chatId = process.env.TELEGRAM_CHAT_ID;
 
   if (!token || !chatId) {
-    throw new Error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID environment variables.");
+    throw new Error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID in environment variables.");
   }
 
+  console.log("Sending message to Telegram...");
   const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -35,20 +36,23 @@ async function sendTelegramMessage(text) {
 
   const data = await response.json();
   if (!data.ok) {
-    throw new Error(`Telegram Error [${data.error_code}]: ${data.description}`);
+    throw new Error(`Telegram API Error [${data.error_code}]: ${data.description}`);
   }
   return data;
 }
 
 async function fetchAndPostFreeMints() {
   try {
-    // Fixed URL endpoint pointing to Reservoir API
-    const response = await fetch("https://api.reservoir.tools/events/mints/v1?limit=50", {
-      headers: {
-        "accept": "*/*",
-        "x-api-key": process.env.RESERVOIR_API_KEY || ""
-      }
-    });
+    console.log("Fetching mint events from Reservoir API...");
+    
+    // Defaulting to Reservoir's public Ethereum endpoint
+    const url = "https://api.reservoir.tools/events/mints/v1?limit=50";
+    const headers = { "accept": "*/*" };
+    if (process.env.RESERVOIR_API_KEY) {
+      headers["x-api-key"] = process.env.RESERVOIR_API_KEY;
+    }
+
+    const response = await fetch(url, { headers });
 
     if (!response.ok) {
       throw new Error(`Reservoir HTTP Error: ${response.status} ${response.statusText}`);
@@ -90,6 +94,9 @@ async function fetchAndPostFreeMints() {
     process.exit(0);
   } catch (err) {
     console.error("Execution failed:", err.message);
+    if (err.cause) {
+      console.error("Underlying cause:", err.cause);
+    }
     process.exit(1);
   }
 }
