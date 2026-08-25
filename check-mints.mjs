@@ -14,15 +14,21 @@ const BLACKLISTED_SLUGS = new Set([
   "true-early-believers-137541057", "algebra-positions-nft-v2-722473358"
 ]);
 
+// OpenSea v2 supported chain identifiers
+const TARGET_CHAINS = [
+  { identifier: "ethereum", name: "Ethereum" },
+  { identifier: "base", name: "Base" },
+  { identifier: "apechain", name: "ApeChain" }
+];
+
 async function sendTelegramMessage(text) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
 
   if (!token || !chatId) {
-    throw new Error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID in environment variables.");
+    throw new Error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID.");
   }
 
-  console.log("Sending message to Telegram...");
   const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -41,38 +47,55 @@ async function sendTelegramMessage(text) {
   return data;
 }
 
+async function fetchOpenSeaMints(chain) {
+  const apiKey = process.env.OPENSEA_API_KEY;
+  if (!apiKey) {
+    throw new Error("Missing OPENSEA_API_KEY in environment variables.");
+  }
+
+  const url = `https://api.opensea.io/api/v2/events/chain/${chain.identifier}?event_type=item_minted&limit=50`;
+  const response = await fetch(url, {
+    headers: {
+      "accept": "application/json",
+      "x-api-key": apiKey
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error(`OpenSea API Error (${chain.name}): ${response.status} ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  return { chainName: chain.name, events: data.asset_events || [] };
+}
+
 async function fetchAndPostFreeMints() {
   try {
-    console.log("Fetching mint events from Reservoir API...");
-    
-    // Defaulting to Reservoir's public Ethereum endpoint
-    const url = "https://api.reservoir.tools/events/mints/v1?limit=50";
-    const headers = { "accept": "*/*" };
-    if (process.env.RESERVOIR_API_KEY) {
-      headers["x-api-key"] = process.env.RESERVOIR_API_KEY;
-    }
+    console.log("Fetching mint events via OpenSea API...");
 
-    const response = await fetch(url, { headers });
-
-    if (!response.ok) {
-      throw new Error(`Reservoir HTTP Error: ${response.status} ${response.statusText}`);
-    }
-
-    const data = await response.json();
-    const events = data.events || [];
-
+    const results = await Promise.allSettled(TARGET_CHAINS.map(fetchOpenSeaMints));
     const mintCounts = {};
-    for (const event of events) {
-      const slug = event.collection?.id || event.collection?.slug;
-      const name = event.collection?.name || slug;
 
-      if (slug && !BLACKLISTED_SLUGS.has(slug)) {
-        if (!mintCounts[slug]) {
-          mintCounts[slug] = { name: name, slug: slug, count: 0 };
-        }
-        mintCounts[slug].count += 1;
+    results.forEach((res, idx) => {
+      const chainName = TARGET_CHAINS[idx].name;
+      if (res.status === "rejected") {
+        console.warn(`[Warning] ${chainName} fetch failed:`, res.reason.message);
+        return;
       }
-    }
+
+      const events = res.value.events;
+      for (const event of events) {
+        const slug = event.collection;
+        const name = event.nft?.name || slug;
+
+        if (slug && !BLACKLISTED_SLUGS.has(slug)) {
+          if (!mintCounts[slug]) {
+            mintCounts[slug] = { name: name, slug: slug, chain: chainName, count: 0 };
+          }
+          mintCounts[slug].count += (event.quantity || 1);
+        }
+      }
+    });
 
     const topMints = Object.values(mintCounts)
       .sort((a, b) => b.count - a.count)
@@ -85,18 +108,15 @@ async function fetchAndPostFreeMints() {
       const medals = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
       topMints.forEach((item, idx) => {
         const medal = medals[idx] || `#${idx + 1}`;
-        message += `${medal} *${item.name}*\n   └ Mints: *${item.count}* | [OpenSea](https://opensea.io/collection/${item.slug})\n\n`;
+        message += `${medal} *${item.name}* (${item.chain})\n   └ Mints: *${item.count}* | [OpenSea](https://opensea.io/collection/${item.slug})\n\n`;
       });
     }
 
     await sendTelegramMessage(message);
-    console.log("Leaderboard posted successfully!");
+    console.log("OpenSea mint leaderboard posted successfully!");
     process.exit(0);
   } catch (err) {
     console.error("Execution failed:", err.message);
-    if (err.cause) {
-      console.error("Underlying cause:", err.cause);
-    }
     process.exit(1);
   }
 }
