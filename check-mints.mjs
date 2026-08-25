@@ -14,7 +14,7 @@ const BLACKLISTED_SLUGS = new Set([
   "true-early-believers-137541057", "algebra-positions-nft-v2-722473358"
 ]);
 
-// OpenSea v2 supported chain identifiers
+// Monitored chain configurations for OpenSea v2 API
 const TARGET_CHAINS = [
   { identifier: "ethereum", name: "Ethereum" },
   { identifier: "base", name: "Base" },
@@ -26,7 +26,7 @@ async function sendTelegramMessage(text) {
   const chatId = process.env.TELEGRAM_CHAT_ID;
 
   if (!token || !chatId) {
-    throw new Error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID.");
+    throw new Error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID in environment secrets.");
   }
 
   const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -50,7 +50,7 @@ async function sendTelegramMessage(text) {
 async function fetchOpenSeaMints(chain) {
   const apiKey = process.env.OPENSEA_API_KEY;
   if (!apiKey) {
-    throw new Error("Missing OPENSEA_API_KEY in environment variables.");
+    throw new Error("Missing OPENSEA_API_KEY in environment secrets.");
   }
 
   const url = `https://api.opensea.io/api/v2/events/chain/${chain.identifier}?event_type=item_minted&limit=50`;
@@ -71,7 +71,7 @@ async function fetchOpenSeaMints(chain) {
 
 async function fetchAndPostFreeMints() {
   try {
-    console.log("Fetching mint events via OpenSea API...");
+    console.log("Fetching live mint events via OpenSea API...");
 
     const results = await Promise.allSettled(TARGET_CHAINS.map(fetchOpenSeaMints));
     const mintCounts = {};
@@ -84,15 +84,21 @@ async function fetchAndPostFreeMints() {
       }
 
       const events = res.value.events;
+      console.log(`[${chainName}] Retrieved ${events.length} raw mint events.`);
+
       for (const event of events) {
-        const slug = event.collection;
-        const name = event.nft?.name || slug;
+        // Robust fallback to catch slug across OpenSea API variants
+        const slug = typeof event.collection === "string" 
+          ? event.collection 
+          : (event.collection?.slug || event.nft?.collection || event.collection_slug);
+
+        const name = event.nft?.name || event.collection?.name || slug;
 
         if (slug && !BLACKLISTED_SLUGS.has(slug)) {
           if (!mintCounts[slug]) {
             mintCounts[slug] = { name: name, slug: slug, chain: chainName, count: 0 };
           }
-          mintCounts[slug].count += (event.quantity || 1);
+          mintCounts[slug].count += Number(event.quantity || 1);
         }
       }
     });
@@ -103,7 +109,7 @@ async function fetchAndPostFreeMints() {
 
     let message = "🔥 *3-HOUR MINT LEADERBOARD*\n\n";
     if (topMints.length === 0) {
-      message += "No non-blacklisted mints detected in recent activity.";
+      message += "No active non-blacklisted mints detected in recent activity.";
     } else {
       const medals = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
       topMints.forEach((item, idx) => {
