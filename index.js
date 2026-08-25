@@ -18,50 +18,52 @@ async function sendLeaderboard() {
     const data = await res.json();
     const sweeps = data.sweeps || [];
 
+    let messageText = '';
+
     if (!sweeps.length) {
-      console.log('No sweep data available right now.');
-      return;
-    }
+      messageText = '⚠️ <b>Alpha Leaderboard Alert</b>\n\nNo active sweep momentum detected in current pipeline window.';
+    } else {
+      // Sum volume per collection
+      const totals = {};
+      sweeps.forEach(s => {
+        const slug = s.collection_slug;
+        if (!slug) return;
 
-    // Sum volume per collection
-    const totals = {};
-    sweeps.forEach(s => {
-      const slug = s.collection_slug;
-      if (!slug) return;
+        const asset = (s.currency || 'APE').toUpperCase();
+        const rate = CONVERSION_RATES[asset] !== undefined ? CONVERSION_RATES[asset] : CONVERSION_RATES['APE'];
+        const usdValue = (s.total_price || 0) * rate;
 
-      const asset = (s.currency || 'APE').toUpperCase();
-      const rate = CONVERSION_RATES[asset] !== undefined ? CONVERSION_RATES[asset] : CONVERSION_RATES['APE'];
-      const usdValue = (s.total_price || 0) * rate;
+        if (!totals[slug]) {
+          totals[slug] = {
+            name: s.collection_name || slug,
+            volumeUSD: 0,
+            count: 0
+          };
+        }
+        totals[slug].volumeUSD += usdValue;
+        totals[slug].count += (s.items ? s.items.length : 1);
+      });
 
-      if (!totals[slug]) {
-        totals[slug] = {
-          name: s.collection_name || slug,
-          volumeUSD: 0,
-          count: 0
-        };
+      // Rank top 10 collections by total USD volume
+      const ranked = Object.values(totals)
+        .sort((a, b) => b.volumeUSD - a.volumeUSD)
+        .slice(0, 10);
+
+      if (!ranked.length) {
+        messageText = '⚠️ <b>Alpha Leaderboard Alert</b>\n\nNo ranked collection volume found.';
+      } else {
+        // Build HTML formatted message
+        messageText = '🏆 <b>TOP ALPHA MOMENTUM LEADERBOARD</b>\n\n';
+        ranked.forEach((item, index) => {
+          // Clean special XML characters from name
+          const safeName = String(item.name).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          messageText += `${index + 1}. <b>${safeName}</b>\n`;
+          messageText += `   💰 Volume: <b>$${item.volumeUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> | Sweeps: ${item.count}\n\n`;
+        });
       }
-      totals[slug].volumeUSD += usdValue;
-      totals[slug].count += (s.items ? s.items.length : 1);
-    });
-
-    // Rank top 10 collections by total USD volume
-    const ranked = Object.values(totals)
-      .sort((a, b) => b.volumeUSD - a.volumeUSD)
-      .slice(0, 10);
-
-    if (!ranked.length) {
-      console.log('No collections ranked.');
-      return;
     }
 
-    // Build formatted message
-    let messageText = '🏆 *TOP ALPHA MOMENTUM LEADERBOARD*\n\n';
-    ranked.forEach((item, index) => {
-      messageText += `${index + 1}. *${item.name}*\n`;
-      messageText += `   💰 Volume: *$${item.volumeUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}* | Sweeps: ${item.count}\n\n`;
-    });
-
-    console.log('Sending leaderboard to Telegram...');
+    console.log('Sending message to Telegram...');
 
     const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
@@ -69,7 +71,7 @@ async function sendLeaderboard() {
       body: JSON.stringify({
         chat_id: chatId,
         text: messageText,
-        parse_mode: 'Markdown',
+        parse_mode: 'HTML',
         disable_web_page_preview: true
       })
     });
