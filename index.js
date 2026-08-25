@@ -11,7 +11,7 @@ const CONVERSION_RATES = {
 };
 
 async function sendLeaderboard() {
-  console.log('Auto-fetching leaderboard data...');
+  console.log('Fetching momentum leaderboard data...');
 
   try {
     const res = await fetch('https://chanfana-openapi-template.nqtbob.workers.dev');
@@ -55,7 +55,7 @@ async function sendLeaderboard() {
       }
     }
 
-    console.log('Posting update to Telegram...');
+    console.log('Sending message to Telegram...');
 
     const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
@@ -75,8 +75,4 @@ async function sendLeaderboard() {
   }
 }
 
-// 1. Run immediately on launch
 sendLeaderboard();
-
-// 2. Repeat automatically every 1 minute (60,000 ms)
-setInterval(sendLeaderboard, 60000);
