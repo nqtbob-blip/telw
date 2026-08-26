@@ -17,18 +17,29 @@ const BLOCKED_COLLECTIONS = new Set([
   "true-early-believers-137541057","algebra-positions-nft-v2-722473358"
 ]);
 
+async function getPinnedMessageId() {
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/getChat?chat_id=${chatId}`);
+    const data = await res.json();
+    if (data.ok && data.result && data.result.pinned_message) {
+      return data.result.pinned_message.message_id;
+    }
+  } catch (err) {
+    console.error("Could not fetch pinned message ID:", err);
+  }
+  return null;
+}
+
 async function processAndSendLeaderboard() {
   if (!token || !chatId) {
-    console.error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID environment variables.");
+    console.error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID.");
     return;
   }
 
   try {
     console.log("Fetching raw event data from Cloudflare Worker...");
     const res = await fetch("https://chanfana-openapi-template.nqtbob.workers.dev", {
-      headers: {
-        "X-Captcha-Duration": "1000"
-      }
+      headers: { "X-Captcha-Duration": "1000" }
     });
 
     if (!res.ok) {
@@ -45,7 +56,6 @@ async function processAndSendLeaderboard() {
       return;
     }
 
-    // Aggregate USD volume per collection
     const totals = {};
     sweeps.forEach(s => {
       const slug = String(s.collection_slug || s.collection_name || "").toLowerCase().trim();
@@ -67,7 +77,6 @@ async function processAndSendLeaderboard() {
       totals[slug].count += (Array.isArray(s.items) ? s.items.length : 1);
     });
 
-    // Rank top 10 collections by volume
     const ranked = Object.values(totals)
       .sort((a, b) => b.volumeUSD - a.volumeUSD)
       .slice(0, 10);
@@ -76,12 +85,14 @@ async function processAndSendLeaderboard() {
     if (!ranked.length) {
       messageText = "⚠️ <b>Alpha Leaderboard Alert</b>\n\nNo sweep volume detected for unblocked collections.";
     } else {
-      messageText = "🏆 <b>TOP ALPHA MOMENTUM LEADERBOARD</b>\n\n";
+      const timestamp = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+      messageText = `🏆 <b>TOP ALPHA MOMENTUM LEADERBOARD</b>\n<i>Live Updates (Last: ${timestamp} UTC)</i>\n\n`;
+      
       ranked.forEach((item, index) => {
         const safeName = String(item.name)
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
-          .replace(/ me/g, "&gt;");
+          .replace(/>/g, "&gt;");
         const formattedVol = item.volumeUSD.toLocaleString("en-US", {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2
@@ -93,8 +104,34 @@ async function processAndSendLeaderboard() {
       });
     }
 
-    console.log("Posting calculated leaderboard with links to Telegram...");
-    const tgRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const pinnedMsgId = await getPinnedMessageId();
+
+    // 1. Try updating the existing pinned message
+    if (pinnedMsgId) {
+      console.log(`Updating existing pinned message ID: ${pinnedMsgId}...`);
+      const editRes = await fetch(`https://api.telegram.org/bot${token}/editMessageText`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: pinnedMsgId,
+          text: messageText,
+          parse_mode: "HTML",
+          disable_web_page_preview: true
+        })
+      });
+
+      const editData = await editRes.json();
+      if (editData.ok) {
+        console.log("Successfully updated existing Telegram leaderboard message!");
+        return;
+      }
+      console.log("Message edit skipped or failed. Sending a new pinned post...", editData);
+    }
+
+    // 2. Fallback: Post a new message and pin it
+    console.log("Posting fresh leaderboard message...");
+    const sendRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -105,8 +142,22 @@ async function processAndSendLeaderboard() {
       })
     });
 
-    const tgData = await tgRes.json();
-    console.log("Telegram API Output:", tgData);
+    const sendData = await sendRes.json();
+    if (sendData.ok && sendData.result?.message_id) {
+      const newMsgId = sendData.result.message_id;
+      
+      // Pin the new message so future GitHub runs can detect and edit it
+      await fetch(`https://api.telegram.org/bot${token}/pinChatMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: newMsgId,
+          disable_notification: true
+        })
+      });
+      console.log(`Leaderboard message pinned successfully (ID: ${newMsgId}).`);
+    }
 
   } catch (err) {
     console.error("Pipeline calculation error:", err);
