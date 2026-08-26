@@ -1,36 +1,94 @@
-name: Mint Bot Automation
+const token = process.env.TELEGRAM_BOT_TOKEN;
+const chatId = process.env.TELEGRAM_CHAT_ID;
 
-on:
-  schedule:
-    - cron: '*/5 * * * *'
-  workflow_dispatch:
+const BLOCKED_COLLECTIONS = new Set([
+  "cargox-document-v2","w3gg-sbt-2","firephoenix-595437141","vistory-collection-432606287",
+  "objekt-2","off-the-grid","slipstream-position-nft-v1-3","slipstream-position-nft-v1-2-1",
+  "metawin-cyber-edition-2","resonance-perk-333285475","slipstream-position-nft-v1-168521464",
+  "zenquant-987664384","hydrexfi","press-a-items","podmanagerv2","pyramid-61",
+  "dinopolis-486640870","axie-material","wysaro_gaming-862063909",
+  "0x49598aae06f8ed6d82cb9dfa503e731221fbf7e6","fingogin-token","dovera-943525555",
+  "clober-orderbook-maker-order-908592802","ratehopper-contest-930473371",
+  "0x006f54f7f9a22e0000cc2ab60031000000ae9fef","fishlands-fish-672434121",
+  "slipstream-position-nft-v1-2-945353476","courtyard-nft","abstract-badges",
+  "pharaoh-v3-non-fungible-position","liquidity-book-token-911996454","ragnarok-190173209",
+  "veilsofeternity","moody-madness-assets","supertrip-land-items-524451521",
+  "liquidity-book-token-820744238","modhaus-2","azurobet-nft-8","layer3-cube",
+  "true-early-believers-137541057","algebra-positions-nft-v2-722473358"
+]);
 
-jobs:
-  run-bot:
-    runs-on: ubuntu-latest
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
 
-    permissions:
-      contents: write
+async function processAndSendMints() {
+  if (!token || !chatId) {
+    console.error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID.");
+    return;
+  }
 
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+  try {
+    console.log("Fetching live mint data from Cloudflare Worker...");
+    const res = await fetch("https://chanfana-openapi-template.nqtbob.workers.dev", {
+      headers: { "X-Captcha-Duration": "1000" }
+    });
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Worker returned HTTP ${res.status}: ${errText}`);
+    }
 
-      - name: Run Bot Script
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: node check-mints.mjs
+    const data = await res.json();
+    const mints = data.mints || [];
 
-      - name: Save State to Repository
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add history.json
-          git commit -m "Auto update history state" || exit 0
-          git push
+    // Filter out blocked collections
+    const cleanMints = mints.filter(m => {
+      const slug = String(m.collection_slug || m.collection_name || "").toLowerCase().trim();
+      return slug && !BLOCKED_COLLECTIONS.has(slug);
+    });
+
+    if (!cleanMints.length) {
+      console.log("No new unblocked mints detected in the current window.");
+      return;
+    }
+
+    // Format top 10 recent mint events
+    const recentMints = cleanMints.slice(0, 10);
+    let messageText = "⚡ <b>LIVE MINT ACTIVITY ALERT</b>\n\n";
+
+    recentMints.forEach((m, index) => {
+      const safeCollection = escapeHtml(m.collection_name || "Unknown Collection");
+      const safeItem = escapeHtml(m.name || `#${m.token_id}`);
+      const slug = m.collection_slug || "";
+      const collectionUrl = slug ? `https://opensea.io/collection/${slug}` : "#";
+      const chain = escapeHtml((m.chain || "ethereum").toUpperCase());
+
+      messageText += `${index + 1}. <a href="${collectionUrl}"><b>${safeCollection}</b></a>\n`;
+      messageText += `   🎨 Item: <b>${safeItem}</b>\n`;
+      messageText += `   🌐 Network: <code>${chain}</code>\n\n`;
+    });
+
+    console.log("Posting mint activity to Telegram...");
+    const tgRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: messageText,
+        parse_mode: "HTML",
+        disable_web_page_preview: true
+      })
+    });
+
+    const tgData = await tgRes.json();
+    console.log("Telegram API Output:", tgData);
+
+  } catch (err) {
+    console.error("Mint pipeline execution error:", err);
+  }
+}
+
+processAndSendMints();
